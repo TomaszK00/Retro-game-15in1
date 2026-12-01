@@ -68,6 +68,10 @@ Touch works in the menus too (tap a game, tap it again, or tap GAME A/B).
 
 ## Wiring
 
+![Wiring diagram](docs/wiring.svg)
+
+(Also available as [PNG](docs/wiring.png) for printing.)
+
 ### ILI9488 display (14 pins)
 
 | Display pin | ESP32‑S3 |
