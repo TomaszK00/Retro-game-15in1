@@ -72,6 +72,12 @@ Touch works in the menus too (tap a game, tap it again, or tap GAME A/B).
 
 (Also available as [PNG](docs/wiring.png) for printing.)
 
+**Autodesk Fusion / EAGLE schematic:** [`docs/retro-lcd-15in1.sch`](docs/retro-lcd-15in1.sch)
+— open it in Fusion (*File → Open → Open from my computer*) or in EAGLE 9.
+The symbol library is embedded in the file, so no extra libraries are needed.
+Parts are connected with net labels; the symbols have no PCB footprints yet
+(assign packages before switching to the PCB editor).
+
 ### ILI9488 display (14 pins)
 
 | Display pin | ESP32‑S3 |
