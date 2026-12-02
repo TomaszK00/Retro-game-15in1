@@ -31,7 +31,8 @@
 #define PIN_BTN_R2   16   // right bottom
 
 // ---------- Sound (PAM8302 amplifier: GPIO17 -> A+, A- -> GND) ----------
-#define PIN_SPK      17
+#define PIN_SPK      17   // PAM8302 A+
+#define PIN_AMP_SD   18   // PAM8302 SD: LOW = amplifier off (used in sleep), -1 if not connected
 
 // ---------- Battery sense (100k/100k divider from VBAT) ----------
 #define PIN_BAT       1   // ADC1_CH0;  set -1 if not connected

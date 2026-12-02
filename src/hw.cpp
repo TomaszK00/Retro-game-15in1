@@ -73,6 +73,9 @@ static void out(uint16_t f) {
 }
 
 void begin() {
+#if PIN_AMP_SD >= 0
+  pinMode(PIN_AMP_SD, INPUT);  // released: the module's pull-up switches the amplifier on
+#endif
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcAttachChannel(PIN_SPK, 2000, 10, 0);
 #else
@@ -135,6 +138,11 @@ static void enterSleep() {
   digitalWrite(PIN_SPK, LOW);
   gpio_hold_en((gpio_num_t)PIN_TFT_BL);
   gpio_hold_en((gpio_num_t)PIN_SPK);
+#if PIN_AMP_SD >= 0
+  pinMode(PIN_AMP_SD, OUTPUT);
+  digitalWrite(PIN_AMP_SD, LOW);  // amplifier off while sleeping
+  gpio_hold_en((gpio_num_t)PIN_AMP_SD);
+#endif
   gpio_deep_sleep_hold_en();
 
   pinMode(PIN_BTN_PWR, INPUT_PULLUP);
@@ -150,6 +158,9 @@ static void enterSleep() {
 void bootCheck() {
   gpio_hold_dis((gpio_num_t)PIN_TFT_BL);
   gpio_hold_dis((gpio_num_t)PIN_SPK);
+#if PIN_AMP_SD >= 0
+  gpio_hold_dis((gpio_num_t)PIN_AMP_SD);
+#endif
   gpio_deep_sleep_hold_dis();
   if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
     rtc_gpio_deinit((gpio_num_t)PIN_BTN_PWR);

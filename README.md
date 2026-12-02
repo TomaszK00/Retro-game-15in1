@@ -44,7 +44,6 @@ The mechanics are inspired by the originals, while all graphics and names are or
 | Qty | Part | Purpose |
 |---|---|---|
 | 2 | Resistor **100 kΩ** | battery voltage divider (optional) |
-| 1 | Small slide switch | power switch in the 3.3 V line |
 | – | Thin silicone wire (26–30 AWG), perfboard, M2 screws | assembly |
 | – | Female‑female dupont jumper wires (~20) | connecting the display without soldering |
 | – | Enclosure (e.g. 3D printed) | |
@@ -53,9 +52,9 @@ The mechanics are inspired by the originals, while all graphics and names are or
 
 | Button | Menu | In game |
 |---|---|---|
-| **ON/OFF** | hold 1.5 s = power off | short = pause, hold = power off |
-| **MENU/EXIT** | settings | back to menu |
-| **PAUSE/OK** | select | pause / resume |
+| **ON/OFF** (top edge) | hold 1.5 s = power off | short = pause, hold = power off |
+| **MENU/EXIT** (top edge) | settings | back to menu |
+| **PAUSE/OK** (top edge) | select | pause / resume |
 | **L1 / L2** (left top/bottom) | up / down | see the game table |
 | **R1 / R2** (right top/bottom) | up / down | see the game table |
 
@@ -113,7 +112,7 @@ Parts are connected with net labels; the symbols have no PCB footprints yet
 | GND | GND |
 | A+ | GPIO 17 |
 | A− | GND |
-| SD | leave unconnected (amplifier always on) |
+| SD | GPIO 18 (the firmware switches the amplifier off in sleep) |
 | OUT + / OUT − | speaker + / − |
 
 The output is bridged: **the speaker − must NOT be connected to GND**, only to OUT −.
@@ -122,15 +121,17 @@ Set the volume with the small knob on the module, and in the menu (MENU → Soun
 ### Power (bq25185 with 3.3 V buck)
 
 - LiPo battery → charger BAT input; USB‑C / solar → charger input.
-- Charger **3V3** output → **slide switch** → **3V3** pin of the ESP32‑S3 board, GND → GND.
-  The switch turns the console fully off while the battery can still charge.
-  Switch it **off** while flashing over the ESP32 USB port.
+- Charger **3V3** output → **3V3** pin of the ESP32‑S3 board, GND → GND.
+- There is no power switch: the **ON/OFF** button puts the console into deep sleep
+  (backlight, sound and the PAM8302 amplifier are switched off).
 - The Heltec battery plug may not fit the charger socket: cut the plug off (one wire at a time!)
   and solder the wires to BAT+ / BAT−, checking polarity with a multimeter first.
 - Battery sense (optional): VBAT → 100 kΩ → **GPIO 1** → 100 kΩ → GND.
   Without the divider set `#define PIN_BAT -1` in `config.h`.
 - "Power off" is ESP32 deep sleep (backlight and sound are switched off).
-  The slide switch is the real off switch for long storage.
+  Dev boards have a power LED and other parts that still draw a little current in sleep,
+  so a sleeping console slowly drains the battery: charge it every few weeks,
+  or remove the board's power LED to make the battery last longer.
 - Check the charger's 3.3 V buck current rating — the ESP32‑S3 plus display backlight
   typically draw about 150–250 mA (Wi‑Fi is not used).
 
