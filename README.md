@@ -46,7 +46,8 @@ The mechanics are inspired by the originals, while all graphics and names are or
 
 | Qty | Part | Purpose |
 |---|---|---|
-| 2 | Resistor **100 kΩ** | battery voltage divider (optional) |
+| 2 | Resistor **100 kΩ** | battery voltage divider (needed for low‑battery protection) |
+| 1 | **JST‑PH 2.0** 2‑pin plug with wires (pigtail) | battery connector, fits the charger's socket |
 | – | Thin silicone wire (26–30 AWG), perfboard, M2 screws | assembly |
 | – | Female‑female dupont jumper wires (~20) | connecting the display without soldering |
 | – | Enclosure (e.g. 3D printed) | |
@@ -68,7 +69,8 @@ Power on: hold ON/OFF for about 0.5 s. The console goes to sleep automatically a
 - **Game screen / settings:** tap GAME A or GAME B to start, tap **<** in the top bar to go back.
 - **While playing:** tap the top bar (score area) to pause; in Galaxy Raid and Brick Breaker drag your finger to move.
 - **Pause / game over:** tap the on‑screen **OK** or **MENU** buttons.
-- If touches land in the wrong place: MENU → Touch calibration.
+- On the very first start the console asks for a touch calibration (touch the arrow tips; OK skips).
+  It can be repeated any time: MENU → Touch calibration.
 
 The display only redraws the parts of the screen that changed, so the fast games run smoothly over SPI.
 
@@ -135,10 +137,14 @@ Set the volume with the small knob on the module, and in the menu (MENU → Soun
 - Charger **3V3** output → **3V3** pin of the ESP32‑S3 board, GND → GND.
 - There is no power switch: the **ON/OFF** button puts the console into deep sleep
   (backlight, sound and the PAM8302 amplifier are switched off).
-- The Heltec battery plug may not fit the charger socket: cut the plug off (one wire at a time!)
-  and solder the wires to BAT+ / BAT−, checking polarity with a multimeter first.
-- Battery sense (optional): VBAT → 100 kΩ → **GPIO 1** → 100 kΩ → GND.
-  Without the divider set `#define PIN_BAT -1` in `config.h`.
+- The battery connects with a **JST‑PH 2.0** plug, so it can be unplugged. If the Heltec plug does not fit,
+  cut it off (one wire at a time!) and solder on a JST‑PH 2.0 pigtail, checking the polarity
+  against the + / − marks on the charger with a multimeter first.
+- **Unplug the battery before connecting USB to the ESP32 board** (e.g. to flash new firmware),
+  so two 3.3 V supplies never run at the same time. Charge through the charger's USB‑C socket.
+- Battery sense: VBAT → 100 kΩ → **GPIO 1** → 100 kΩ → GND. The firmware shows **LOW BATTERY**
+  below 3.5 V and saves + goes to sleep after 10 s below 3.35 V, to protect the LiPo
+  (thresholds in `config.h`). Without the divider (`#define PIN_BAT -1`) there is no protection.
 - "Power off" is ESP32 deep sleep (backlight and sound are switched off).
   Dev boards have a power LED and other parts that still draw a little current in sleep,
   so a sleeping console slowly drains the battery: charge it every few weeks,

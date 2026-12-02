@@ -22,6 +22,8 @@ static uint16_t* prevBuf = nullptr;   // last frame sent to the display (for par
 static bool forceFull = true;
 static uint16_t hs[NUM_GAMES][2];
 static uint8_t brightness = 4;
+static bool batLow = false, needCal = false;
+static uint32_t lowSince = 0;
 
 static const int ROWS = 8, ROW_H = 31, LIST_Y = 44;
 static uint16_t C_BG, C_HEAD, C_SEL, C_TXT, C_CODE, C_DIM, C_PANEL, C_ACC;
@@ -44,6 +46,8 @@ static void loadSettings() {
   if (prefs.getBytesLength("tcal") == sizeof(cal)) {
     prefs.getBytes("tcal", cal, sizeof(cal));
     tft.setTouchCalibrate(cal);
+  } else {
+    needCal = !prefs.getBool("tskip", false);   // first start: ask for calibration
   }
 #endif
 }
@@ -87,6 +91,12 @@ static void header(const char* t, bool back = false) {
   canvas.setTextColor(C_TXT);
   canvas.drawString(t, tx, 19);
   drawBattery(438, 12);
+  if (batLow) {
+    canvas.setFont(&fonts::Font2);
+    canvas.setTextDatum(DT_MR);
+    canvas.setTextColor((uint16_t)0xF800);
+    canvas.drawString("LOW BATTERY", 430, 19);
+  }
 }
 
 static int maxScroll() { return NUM_GAMES * ROW_H - ROWS * ROW_H; }
@@ -211,7 +221,8 @@ static void drawHud() {
   lcd.itext(g->modeB ? "GAME B" : "GAME A", 124, 22, DT_ML, &fonts::Font2);
   char t[40];
   snprintf(t, sizeof(t), "%s %s", g->code(), g->title());
-  lcd.Dtext(t, 270, 22, DT_MC, &fonts::Font2);
+  if (batLow) lcd.itext("LOW BATTERY - charge me!", 270, 22, DT_MC, &fonts::Font2, (millis() / 500) % 2);
+  else lcd.Dtext(t, 270, 22, DT_MC, &fonts::Font2);
   lcd.number(392, 5, g->score, 3, 22, 34, 5);
 }
 
@@ -409,6 +420,78 @@ static void pollTouch(uint32_t now) {
 #endif
 
 // ---------------------------------------------------------------------
+//  LOW-BATTERY PROTECTION (needs the 100k/100k divider on PIN_BAT)
+// ---------------------------------------------------------------------
+static void batteryEmpty() {
+  if (st == ST_PLAY || st == ST_PAUSE) endGame();
+  snd::stop();
+  canvas.fillScreen(C_BG);
+  canvas.drawRoundRect(170, 90, 120, 60, 8, (uint16_t)0xF800);
+  canvas.fillRect(290, 108, 10, 24, (uint16_t)0xF800);
+  canvas.fillRect(176, 96, 12, 48, (uint16_t)0xF800);
+  canvas.setTextDatum(DT_MC);
+  canvas.setFont(&fonts::FreeSansBold12pt7b);
+  canvas.setTextColor(C_TXT);
+  canvas.drawString("Battery empty", 240, 190);
+  canvas.setFont(&fonts::FreeSans9pt7b);
+  canvas.setTextColor(C_DIM);
+  canvas.drawString("Please charge me (USB-C on the charger).", 240, 226);
+  forceFull = true;
+  pushFrame();
+  snd::gameOver();
+  uint32_t t = millis();
+  while (millis() - t < 4000) { snd::update(); delay(10); }
+  goSleep();
+}
+
+static void checkBattery(uint32_t now) {
+#if PIN_BAT >= 0
+  if (battery::percent() < 0) { batLow = false; lowSince = 0; return; }   // no battery / no divider
+  uint16_t v = battery::mv();
+  bool low = v < BAT_WARN_MV;
+  if (low != batLow) { batLow = low; dirty = true; }
+  if (v < BAT_OFF_MV) {
+    if (!lowSince) lowSince = now | 1;
+    else if (now - lowSince > 10000) batteryEmpty();   // 10 s below the limit, not a short dip
+  } else lowSince = 0;
+#endif
+}
+
+// ---------------------------------------------------------------------
+//  FIRST START: touch calibration (OK skips, Settings can repeat it)
+// ---------------------------------------------------------------------
+static void firstRunCalibration() {
+#if USE_TOUCH
+  header("Welcome!");
+  canvas.setTextDatum(DT_MC);
+  canvas.setFont(&fonts::FreeSans9pt7b);
+  canvas.setTextColor(C_TXT);
+  canvas.drawString("Let's set up the touch screen.", 240, 110);
+  canvas.drawString("Touch the screen to start, then touch", 240, 145);
+  canvas.drawString("the tip of each arrow in the corners.", 240, 170);
+  canvas.setTextColor(C_DIM);
+  canvas.drawString("Press OK to skip (you can do it later in MENU).", 240, 230);
+  forceFull = true;
+  pushFrame();
+  while (true) {
+    input::update();
+    if (input::pressed(B_OK) || input::pressed(B_MENU)) { prefs.putBool("tskip", true); break; }
+    if (input::down(B_PWR) && input::heldMs(B_PWR) >= POWER_OFF_HOLD_MS) goSleep();
+    int32_t x, y;
+    if (tft.getTouch(&x, &y) > 0) {
+      while (tft.getTouch(&x, &y) > 0) delay(20);   // wait for release
+      calibrateTouch();
+      break;
+    }
+    delay(20);
+  }
+  input::clear();
+  forceFull = true;
+  dirty = true;
+#endif
+}
+
+// ---------------------------------------------------------------------
 void setup() {
   power::bootCheck();
   Serial.begin(115200);
@@ -448,6 +531,7 @@ void setup() {
   loadSettings();
   render();
   tft.setBrightness(BRIGHT[brightness]);
+  if (needCal) firstRunCalibration();
   snd::start();
 }
 
@@ -542,6 +626,7 @@ void loop() {
 #if USE_TOUCH
   pollTouch(now);
 #endif
+  checkBattery(now);
 
   if (dirty && now - lastDraw >= 25) {
     dirty = false;

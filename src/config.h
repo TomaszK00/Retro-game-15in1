@@ -35,10 +35,12 @@
 #define PIN_AMP_SD   18   // PAM8302 SD: LOW = amplifier off (used in sleep), -1 if not connected
 
 // ---------- Battery sense (100k/100k divider from VBAT) ----------
-#define PIN_BAT       1   // ADC1_CH0;  set -1 if not connected
+#define PIN_BAT       1   // ADC1_CH0;  set -1 if not connected (disables low-battery protection!)
 #define BAT_DIVIDER   2.0f
 #define BAT_EMPTY_MV  3350
 #define BAT_FULL_MV   4150
+#define BAT_WARN_MV   3500   // below: "LOW BATTERY" warning
+#define BAT_OFF_MV    3350   // below for 10 s: save and go to sleep (protects the LiPo)
 
 // ---------- Timing ----------
 #define DEBOUNCE_MS         12
