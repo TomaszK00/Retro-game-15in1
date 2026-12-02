@@ -36,22 +36,18 @@ The mechanics are inspired by the originals, while all graphics and names are or
 | 1 | Adafruit‑style **bq25185** USB / DC / solar charger with **3.3 V buck** (product 6092) | charges the battery and powers the board |
 | 1 | Heltec **3.7 V LiPo 3000 mAh**, PL103665 | check the connector polarity before plugging in! |
 | 1 | Mini speaker **8 Ω 2 W**, Ø23 mm, ultra‑thin | sold in pairs, one is enough |
+| 1 | **PAM8302** mono class‑D amplifier module (2.5 W) | drives the speaker, has a volume knob |
 | 7 | Kailh mute tact switch **6×6 mm** (7.3 mm or 4.3 mm height) | ON/OFF, MENU, OK, L1, L2, R1, R2 |
 
 ### Small parts needed in addition
 
 | Qty | Part | Purpose |
 |---|---|---|
-| 1 | NPN transistor **S8050 / 2N2222 / BC337** | speaker driver (an ESP32 pin cannot drive 8 Ω directly) |
-| 1 | Resistor **1 kΩ** | transistor base |
-| 1 | Resistor **22 Ω** (0.25–0.5 W) | speaker current limit / volume |
-| 1 | Diode **1N4148** or **1N5819** | flyback protection across the speaker |
 | 2 | Resistor **100 kΩ** | battery voltage divider (optional) |
-| 1 | Slide switch (optional) | hard battery cut‑off for long storage |
+| 1 | Small slide switch | power switch in the 3.3 V line |
 | – | Thin silicone wire (26–30 AWG), perfboard, M2 screws | assembly |
+| – | Female‑female dupont jumper wires (~20) | connecting the display without soldering |
 | – | Enclosure (e.g. 3D printed) | |
-
-Alternative to the transistor circuit: a **PAM8302** mono amplifier module (louder and cleaner).
 
 ## Buttons
 
@@ -109,27 +105,32 @@ Parts are connected with net labels; the symbols have no PCB footprints yet
 | R1 (right top) | 15 |
 | R2 (right bottom) | 16 |
 
-### Speaker — REQUIRES A TRANSISTOR (never connect 8 Ω directly to a GPIO!)
+### Speaker — PAM8302 amplifier (never connect the 8 Ω speaker directly to a GPIO!)
 
-```
-GPIO17 ──[1 kΩ]──┐
-                 B  NPN transistor (S8050 / 2N2222 / BC337)
-VBAT ──[22 Ω]──(+)SPEAKER(−)── C
-                 E ── GND
-1N4148 / 1N5819 diode across the speaker (cathode to +)
-```
-Alternative: a PAM8302 module (input from GPIO17 through 1 kΩ + 100 nF).
-Volume is set in the menu (MENU → Sound).
+| PAM8302 pin | Connect to |
+|---|---|
+| VIN | VBAT (battery +, works from 2.0–5.5 V) |
+| GND | GND |
+| A+ | GPIO 17 |
+| A− | GND |
+| SD | leave unconnected (amplifier always on) |
+| OUT + / OUT − | speaker + / − |
+
+The output is bridged: **the speaker − must NOT be connected to GND**, only to OUT −.
+Set the volume with the small knob on the module, and in the menu (MENU → Sound).
 
 ### Power (bq25185 with 3.3 V buck)
 
 - LiPo battery → charger BAT input; USB‑C / solar → charger input.
-- Charger **3V3** output → **3V3** pin of the ESP32‑S3 board, GND → GND.
+- Charger **3V3** output → **slide switch** → **3V3** pin of the ESP32‑S3 board, GND → GND.
+  The switch turns the console fully off while the battery can still charge.
+  Switch it **off** while flashing over the ESP32 USB port.
+- The Heltec battery plug may not fit the charger socket: cut the plug off (one wire at a time!)
+  and solder the wires to BAT+ / BAT−, checking polarity with a multimeter first.
 - Battery sense (optional): VBAT → 100 kΩ → **GPIO 1** → 100 kΩ → GND.
   Without the divider set `#define PIN_BAT -1` in `config.h`.
 - "Power off" is ESP32 deep sleep (backlight and sound are switched off).
-  Dev boards have LEDs and a USB chip that still draw some current in sleep —
-  for long storage add a battery switch or use the buck's EN pin (if your board exposes it).
+  The slide switch is the real off switch for long storage.
 - Check the charger's 3.3 V buck current rating — the ESP32‑S3 plus display backlight
   typically draw about 150–250 mA (Wi‑Fi is not used).
 

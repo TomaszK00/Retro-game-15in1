@@ -30,7 +30,7 @@
 #define PIN_BTN_R1   15   // right top
 #define PIN_BTN_R2   16   // right bottom
 
-// ---------- Sound (via transistor or amplifier!) ----------
+// ---------- Sound (PAM8302 amplifier: GPIO17 -> A+, A- -> GND) ----------
 #define PIN_SPK      17
 
 // ---------- Battery sense (100k/100k divider from VBAT) ----------
