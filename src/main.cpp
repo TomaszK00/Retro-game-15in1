@@ -1,5 +1,5 @@
 // =====================================================================
-//  RETRO LCD 15in1  -  LCD game console on ESP32-S3 + ILI9488
+//  RETRO LCD 17in1  -  LCD game console on ESP32-S3 + ILI9488
 // =====================================================================
 #include "hw.h"
 #include "lcd.h"
@@ -105,7 +105,7 @@ static void footer(const char* t) {
 }
 
 static void drawMenu() {
-  header("RETRO LCD  15in1");
+  header("RETRO LCD  17in1");
   canvas.setClipRect(0, LIST_Y, 480, ROWS * ROW_H);
   for (int i = 0; i < NUM_GAMES; i++) {
     int y = LIST_Y + i * ROW_H - scrollPx;

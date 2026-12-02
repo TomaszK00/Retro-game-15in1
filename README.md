@@ -1,6 +1,6 @@
-# RETRO LCD 15in1 — handheld LCD game console (ESP32‑S3 + 3.5" ILI9488)
+# RETRO LCD 17in1 — handheld LCD game console (ESP32‑S3 + 3.5" ILI9488)
 
-Firmware for a pocket console with 15 games in the style of classic 1980s LCD handhelds,
+Firmware for a pocket console with 17 games: 15 in the style of classic 1980s LCD handhelds,
 plus 2 bonus arcade games (a space shooter and a brick breaker).
 Every game has **GAME A** (easier) and **GAME B** (faster/harder), high scores are saved to flash,
 and the classic rules apply: **3 misses = game over**, misses are cleared at **200 and 500 points**.
@@ -78,7 +78,7 @@ The display only redraws the parts of the screen that changed, so the fast games
 
 (Also available as [PNG](docs/wiring.png) for printing.)
 
-**Autodesk Fusion / EAGLE schematic:** [`docs/retro-lcd-15in1.sch`](docs/retro-lcd-15in1.sch)
+**Autodesk Fusion / EAGLE schematic:** [`docs/retro-lcd-17in1.sch`](docs/retro-lcd-17in1.sch)
 — open it in Fusion (*File → Open → Open from my computer*) or in EAGLE 9.
 The symbol library is embedded in the file, so no extra libraries are needed.
 Parts are connected with net labels; the symbols have no PCB footprints yet
@@ -174,7 +174,7 @@ Partition Scheme **16M Flash (3MB APP/9.9MB FATFS)**.
 - `hw.h / hw.cpp` – display, buttons, sound, sleep, battery
 - `lcd.h` – LCD‑style drawing (segments, 7‑segment display, figures)
 - `game.h` – game base class (score, misses, speed)
-- `games.cpp` – the 15 games
+- `games.cpp` – the 17 games
 - `main.cpp` – menu, A/B selection, pause, settings, high scores
 
 To add a game, create a class derived from `Game` (methods `reset`, `step`, `press`, `draw`) and add it to the `GAMES` array.

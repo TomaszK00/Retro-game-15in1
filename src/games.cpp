@@ -1,5 +1,5 @@
 // =====================================================================
-//  15 LCD games inspired by the mechanics of classic handheld games.
+//  15 LCD games inspired by the mechanics of classic handheld games + 2 bonus arcade games.
 //  Graphics and names are original (no copyrighted characters).
 // =====================================================================
 #include "game.h"
