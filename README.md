@@ -63,6 +63,14 @@ The mechanics are inspired by the originals, while all graphics and names are or
 | **R1 / R2** (right top/bottom) | up / down | see the game table |
 
 Power on: hold ON/OFF for about 0.5 s. The console goes to sleep automatically after 5 minutes idle in the menu/pause.
+### High scores
+
+Every game keeps a **top‑10 list for GAME A and for GAME B** (saved in flash, survives power‑off).
+When a finished game makes the list, the console asks for a name (up to 6 letters) on an on‑screen keyboard:
+tap the letters, or use L/R to move and OK to type; the last name is remembered, so one OK press is enough.
+The list is shown afterwards with the new entry highlighted. Open the lists any time from a game's
+start screen (**TOP 10** button, or L2/R2). MENU → Clear records empties all lists.
+
 ### Touch screen
 
 - **Game list:** tap a game to open it, drag the list up/down to scroll.
@@ -181,6 +189,7 @@ Partition Scheme **16M Flash (3MB APP/9.9MB FATFS)**.
 - `lcd.h` – LCD‑style drawing (segments, 7‑segment display, figures)
 - `game.h` – game base class (score, misses, speed)
 - `games.cpp` – the 17 games
-- `main.cpp` – menu, A/B selection, pause, settings, high scores
+- `scores.h / scores.cpp` – top‑10 tables per game and mode
+- `main.cpp` – menu, A/B selection, pause, settings, name entry and score lists
 
 To add a game, create a class derived from `Game` (methods `reset`, `step`, `press`, `draw`) and add it to the `GAMES` array.

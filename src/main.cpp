@@ -5,13 +5,14 @@
 #include "lcd.h"
 #include "game.h"
 #include <Preferences.h>
+#include "scores.h"
 
 LGFX tft;
 LGFX_Sprite canvas(&tft);
 static LCD lcd;
 static Preferences prefs;
 
-enum State { ST_MENU, ST_MODE, ST_PLAY, ST_PAUSE, ST_OVER, ST_SETTINGS };
+enum State { ST_MENU, ST_MODE, ST_PLAY, ST_PAUSE, ST_OVER, ST_SETTINGS, ST_NAME, ST_SCORES };
 static State st = ST_MENU;
 static int sel = 0, scrollPx = 0, setSel = 0;
 static bool selB = false, newRecord = false, blink = false, pwrArmed = false, confirmClear = false;
@@ -20,7 +21,9 @@ static uint32_t nextStep = 0, lastBlink = 0, lastDraw = 0, lastTouch = 0;
 static bool dirty = true;
 static uint16_t* prevBuf = nullptr;   // last frame sent to the display (for partial updates)
 static bool forceFull = true;
-static uint16_t hs[NUM_GAMES][2];
+static bool scoreSaved = false, scoresFromGame = false, newRankB = false;
+static int newRank = -1, kSel = 27;
+static char nameBuf[scores::NAME_LEN + 1];
 static uint8_t brightness = 4;
 static bool batLow = false, needCal = false;
 static uint32_t lowSince = 0;
@@ -36,11 +39,7 @@ static void loadSettings() {
   brightness = prefs.getUChar("bright", 4);
   if (brightness > 4) brightness = 4;
   snd::setVolume(prefs.getUChar("vol", 2));
-  for (int i = 0; i < NUM_GAMES; i++) {
-    char k[8];
-    snprintf(k, sizeof(k), "h%da", i); hs[i][0] = prefs.getUShort(k, 0);
-    snprintf(k, sizeof(k), "h%db", i); hs[i][1] = prefs.getUShort(k, 0);
-  }
+  scores::begin(&prefs);
 #if USE_TOUCH
   uint16_t cal[8];
   if (prefs.getBytesLength("tcal") == sizeof(cal)) {
@@ -52,13 +51,10 @@ static void loadSettings() {
 #endif
 }
 
-static void saveRecord(int gi, bool b, uint16_t v) {
-  char k[8];
-  snprintf(k, sizeof(k), "h%d%c", gi, b ? 'b' : 'a');
-  prefs.putUShort(k, v);
-}
+static void commitName();
 
 static void goSleep() {
+  if (st == ST_NAME) commitName();   // never lose a high score
   prefs.end();
   power::sleepNow();
 }
@@ -131,7 +127,7 @@ static void drawMenu() {
     canvas.setTextColor(C_DIM);
     canvas.setTextDatum(DT_MR);
     char buf[24];
-    snprintf(buf, sizeof(buf), "A:%3u  B:%3u", hs[i][0], hs[i][1]);
+    snprintf(buf, sizeof(buf), "A:%3u  B:%3u", scores::best(i, false), scores::best(i, true));
     canvas.drawString(buf, 462, y + 14);
   }
   canvas.clearClipRect();
@@ -172,10 +168,91 @@ static void drawMode() {
     canvas.setTextColor(s ? C_BG : C_TXT);
     canvas.drawString(m == 0 ? "GAME A" : "GAME B", x + 85, 196);
     canvas.setFont(&fonts::Font2);
-    snprintf(t, sizeof(t), "record: %u", hs[sel][m]);
+    snprintf(t, sizeof(t), "best: %u", scores::best(sel, m == 1));
     canvas.drawString(t, x + 85, 230);
   }
-  footer("L - game A   R - game B   OK start   MENU back");
+  canvas.fillRoundRect(170, 260, 140, 30, 8, C_SEL);
+  canvas.setFont(&fonts::FreeSansBold9pt7b);
+  canvas.setTextDatum(DT_MC);
+  canvas.setTextColor(C_TXT);
+  canvas.drawString("TOP 10", 240, 275);
+  footer("L1 game A  R1 game B  L2/R2 top 10  OK start  MENU back");
+}
+
+// ---------------------------------------------------------------------
+//  HIGH SCORES: name entry (on-screen keyboard) and top-10 tables
+// ---------------------------------------------------------------------
+static const int KX = 30, KY = 150, KW = 60, KH = 40, NKEYS = 28;   // A..Z, DEL, OK
+static void keyPos(int i, int& x, int& y) { x = KX + (i % 7) * KW; y = KY + (i / 7) * KH; }
+
+static void drawName() {
+  header("NEW HIGH SCORE!");
+  char t[64];
+  snprintf(t, sizeof(t), "%s  game %s  -  %u points  -  place %d", g->code(), selB ? "B" : "A", g->score,
+           scores::rankFor(sel, selB, g->score) + 1);
+  canvas.setFont(&fonts::FreeSans9pt7b);
+  canvas.setTextDatum(DT_MC);
+  canvas.setTextColor(C_CODE);
+  canvas.drawString(t, 240, 58);
+  canvas.fillRoundRect(120, 76, 240, 48, 8, C_PANEL);
+  canvas.setFont(&fonts::FreeSansBold12pt7b);
+  canvas.setTextColor(C_TXT);
+  char shown[scores::NAME_LEN + 2];
+  snprintf(shown, sizeof(shown), "%s%s", nameBuf, strlen(nameBuf) < (size_t)scores::NAME_LEN ? "_" : "");
+  canvas.drawString(shown, 240, 101);
+  canvas.setFont(&fonts::Font2);
+  canvas.setTextColor(C_DIM);
+  canvas.drawString("type your name:  L/R choose  |  OK type  |  MENU done", 240, 138);
+  canvas.setFont(&fonts::FreeSansBold9pt7b);
+  for (int i = 0; i < NKEYS; i++) {
+    int x, y;
+    keyPos(i, x, y);
+    bool s = i == kSel;
+    canvas.fillRoundRect(x + 3, y + 3, KW - 6, KH - 6, 6, s ? C_ACC : C_HEAD);
+    canvas.setTextColor(s ? C_BG : C_TXT);
+    char lab[4] = {(char)('A' + i), 0, 0, 0};
+    canvas.drawString(i < 26 ? lab : (i == 26 ? "DEL" : "OK"), x + KW / 2, y + KH / 2);
+  }
+}
+
+static const int SC_BTN_Y = 286;
+static void drawScores() {
+  Game* gm = GAMES[sel];
+  char t[48];
+  snprintf(t, sizeof(t), "%s  %s", gm->code(), gm->title());
+  header(t, true);
+  canvas.setFont(&fonts::FreeSansBold9pt7b);
+  canvas.setTextDatum(DT_MC);
+  for (int m = 0; m < 2; m++) {
+    int x = m ? 245 : 125;
+    bool s = selB == (m == 1);
+    canvas.fillRoundRect(x, 44, 110, 24, 6, s ? C_ACC : C_PANEL);
+    canvas.setTextColor(s ? C_BG : C_TXT);
+    canvas.drawString(m ? "GAME B" : "GAME A", x + 55, 56);
+  }
+  const scores::Entry* e = scores::table(sel, selB);
+  for (int i = 0; i < scores::N; i++) {
+    int y = 74 + i * 21;
+    if (scoresFromGame && i == newRank && selB == newRankB) canvas.fillRoundRect(60, y, 360, 20, 4, C_SEL);
+    canvas.setFont(&fonts::FreeSansBold9pt7b);
+    canvas.setTextColor(e[i].score ? C_TXT : C_DIM);
+    char r[8];
+    snprintf(r, sizeof(r), "%d.", i + 1);
+    canvas.setTextDatum(DT_MR);
+    canvas.drawString(r, 104, y + 10);
+    canvas.setTextDatum(DT_ML);
+    canvas.drawString(e[i].score ? e[i].name : "---", 120, y + 10);
+    canvas.setTextDatum(DT_MR);
+    snprintf(r, sizeof(r), "%u", e[i].score);
+    if (e[i].score) { canvas.setTextColor(C_CODE); canvas.drawString(r, 400, y + 10); }
+  }
+  canvas.setTextDatum(DT_MC);
+  canvas.fillRoundRect(110, SC_BTN_Y, 120, 28, 8, C_ACC);
+  canvas.setTextColor(C_BG);
+  canvas.drawString("PLAY", 170, SC_BTN_Y + 14);
+  canvas.fillRoundRect(250, SC_BTN_Y, 120, 28, 8, C_SEL);
+  canvas.setTextColor(C_TXT);
+  canvas.drawString(scoresFromGame ? "MENU" : "BACK", 310, SC_BTN_Y + 14);
 }
 
 static void drawSettings() {
@@ -299,6 +376,8 @@ static void render() {
   switch (st) {
     case ST_MENU: drawMenu(); break;
     case ST_MODE: drawMode(); break;
+    case ST_NAME: drawName(); break;
+    case ST_SCORES: drawScores(); break;
     case ST_SETTINGS: drawSettings(); break;
     default: drawGame(); break;
   }
@@ -312,21 +391,54 @@ static void startGame() {
   g = GAMES[sel];
   g->begin(selB);
   newRecord = false;
+  scoreSaved = false;
+  newRank = -1;
   st = ST_PLAY;
   snd::start();
   nextStep = millis() + 900;
   dirty = true;
 }
 
-static void endGame() {
-  if (!g) return;
-  int gi = sel;
-  if (g->score > hs[gi][selB]) {
-    hs[gi][selB] = g->score;
-    saveRecord(gi, selB, g->score);
-    newRecord = true;
+// Records the score once per game. ask=true (normal game over): a score that
+// makes the top 10 opens the name entry; otherwise the last used name is taken.
+static void endGame(bool ask = false) {
+  if (!g || scoreSaved) return;
+  scoreSaved = true;
+  int r = scores::rankFor(sel, selB, g->score);
+  newRecord = (r == 0);
+  if (r < 0) return;
+  if (ask) {
+    memset(nameBuf, 0, sizeof(nameBuf));
+    strncpy(nameBuf, scores::lastName(), scores::NAME_LEN);
+    kSel = NKEYS - 1;   // "OK" pre-selected: one press keeps the last name
+    st = ST_NAME;
+  } else {
+    newRank = scores::insert(sel, selB, g->score, scores::lastName());
+    newRankB = selB;
   }
 }
+
+static void commitName() {
+  if (!nameBuf[0]) strcpy(nameBuf, "???");
+  scores::setLastName(nameBuf);
+  newRank = scores::insert(sel, selB, g->score, nameBuf);
+  newRankB = selB;
+  scoresFromGame = true;
+  st = ST_SCORES;
+  dirty = true;
+}
+
+static void keyPress(int i) {
+  size_t n = strlen(nameBuf);
+  if (i < 26) { if (n < (size_t)scores::NAME_LEN) { nameBuf[n] = 'A' + i; nameBuf[n + 1] = 0; } }
+  else if (i == 26) { if (n) nameBuf[n - 1] = 0; }
+  else { commitName(); return; }
+  snd::click();
+  dirty = true;
+}
+
+static void openScores() { scoresFromGame = false; newRank = -1; st = ST_SCORES; snd::click(); dirty = true; }
+static void leaveScores() { st = scoresFromGame ? ST_MENU : ST_MODE; scoresFromGame = false; snd::click(); dirty = true; }
 
 static void calibrateTouch() {
 #if USE_TOUCH
@@ -350,7 +462,7 @@ static void settingsAction() {
     case 2: calibrateTouch(); break;
     case 3:
       if (!confirmClear) { confirmClear = true; break; }
-      for (int i = 0; i < NUM_GAMES; i++) { hs[i][0] = hs[i][1] = 0; saveRecord(i, false, 0); saveRecord(i, true, 0); }
+      scores::clearAll();
       confirmClear = false;
       snd::bonus();
       break;
@@ -372,7 +484,7 @@ static int scroll0 = 0;
 static bool inRect(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
 
 static void touchTap(int x, int y) {
-  bool back = (st == ST_MODE || st == ST_SETTINGS) && inRect(x, y, 0, 0, BACK_W, 40);
+  bool back = (st == ST_MODE || st == ST_SETTINGS || st == ST_SCORES) && inRect(x, y, 0, 0, BACK_W, 40);
   if (st == ST_MENU) {
     if (y < LIST_Y || y >= LIST_Y + ROWS * ROW_H) return;
     int i = (y - LIST_Y + scrollPx) / ROW_H;
@@ -382,6 +494,18 @@ static void touchTap(int x, int y) {
     if (back) { st = ST_MENU; snd::click(); }
     else if (inRect(x, y, 50, 170, 170, 80)) { selB = false; startGame(); }
     else if (inRect(x, y, 260, 170, 170, 80)) { selB = true; startGame(); }
+    else if (inRect(x, y, 170, 260, 140, 30)) openScores();
+  } else if (st == ST_NAME) {
+    for (int i = 0; i < NKEYS; i++) {
+      int kx, ky;
+      keyPos(i, kx, ky);
+      if (inRect(x, y, kx, ky, KW, KH)) { kSel = i; keyPress(i); break; }
+    }
+  } else if (st == ST_SCORES) {
+    if (back || inRect(x, y, 250, SC_BTN_Y, 120, 28)) leaveScores();
+    else if (inRect(x, y, 110, SC_BTN_Y, 120, 28)) startGame();
+    else if (inRect(x, y, 125, 44, 110, 24)) selB = false;
+    else if (inRect(x, y, 245, 44, 110, 24)) selB = true;
   } else if (st == ST_SETTINGS) {
     if (back) { st = ST_MENU; confirmClear = false; snd::click(); return; }
     int i = (y - 56) / 44;
@@ -568,10 +692,29 @@ void loop() {
 
     case ST_MODE: {
       bool l1 = input::pressed(B_L1), l2 = input::pressed(B_L2), r1 = input::pressed(B_R1), r2 = input::pressed(B_R2);
-      if (l1 || l2) { selB = false; snd::click(); dirty = true; }
-      if (r1 || r2) { selB = true; snd::click(); dirty = true; }
+      if (l1) { selB = false; snd::click(); dirty = true; }
+      if (r1) { selB = true; snd::click(); dirty = true; }
+      if (l2 || r2) { openScores(); break; }
       if (input::pressed(B_OK)) startGame();
       if (input::pressed(B_MENU)) { st = ST_MENU; dirty = true; }
+      break;
+    }
+
+    case ST_NAME: {
+      bool l = input::pressed(B_L1) | input::pressed(B_L2), r = input::pressed(B_R1) | input::pressed(B_R2);
+      if (l) { kSel = (kSel + NKEYS - 1) % NKEYS; dirty = true; }
+      if (r) { kSel = (kSel + 1) % NKEYS; dirty = true; }
+      if (input::pressed(B_OK)) keyPress(kSel);
+      else if (input::pressed(B_MENU)) commitName();
+      break;
+    }
+
+    case ST_SCORES: {
+      bool l = input::pressed(B_L1) | input::pressed(B_L2), r = input::pressed(B_R1) | input::pressed(B_R2);
+      if (l) { selB = false; snd::click(); dirty = true; }
+      if (r) { selB = true; snd::click(); dirty = true; }
+      if (input::pressed(B_OK)) startGame();
+      else if (input::pressed(B_MENU)) leaveScores();
       break;
     }
 
@@ -588,7 +731,7 @@ void loop() {
       if (g->freeze) {
         if ((int32_t)(now - g->freezeEnd) >= 0) {
           g->freeze = false;
-          if (g->over) { endGame(); st = ST_OVER; snd::gameOver(); }
+          if (g->over) { st = ST_OVER; endGame(true); snd::gameOver(); }
           else { g->afterMiss(); nextStep = now + g->period(); }
           dirty = true;
         } else if (now - lastBlink >= 250) {
