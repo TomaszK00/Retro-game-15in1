@@ -1038,6 +1038,232 @@ public:
 };
 
 // =====================================================================
+//  GX-16  GALAXY RAID - space shooter: shoot down the alien fleet
+// =====================================================================
+class Galaxy : public Game {
+  static const int NE = 24, NB = 3, NEB = 8;
+  struct En { float x, y, vx; uint8_t st; int8_t r, c; };   // st: 0 dead, 1 formation, 2 diving, 3 returning
+  struct Bul { float x, y; bool act; };
+  En en[NE];
+  Bul pb[NB], eb[NEB];
+  float px = 240, sway = 0;
+  int fireCd = 0, diveCd = 40, wave = 1, touchX = -1;
+  bool hitShip = false;
+  float homeX(const En& e) const { return 86 + e.c * 44 + 26 * sinf(sway); }
+  float homeY(const En& e) const { return 80 + e.r * 32; }
+  void clearBullets() { for (auto& b : pb) b.act = false; for (auto& b : eb) b.act = false; }
+  void newWave() {
+    for (int i = 0; i < NE; i++) {
+      en[i].r = i / 8; en[i].c = i % 8; en[i].st = 1; en[i].vx = 0;
+      en[i].x = homeX(en[i]); en[i].y = homeY(en[i]);
+    }
+    clearBullets();
+    diveCd = 40;
+  }
+  void fire(const En& e) {
+    for (auto& b : eb) if (!b.act) { b.x = e.x; b.y = e.y + 10; b.act = true; return; }
+  }
+public:
+  const char* code() const override { return "GX-16"; }
+  const char* title() const override { return "Galaxy Raid"; }
+  const char* help() const override {
+    return "Shoot down the alien fleet!\nL1/L2 - left,  R1/R2 - right (hold).\nAuto-fire. Touch: drag the ship.";
+  }
+  void reset() override { wave = 1; px = 240; fireCd = 0; hitShip = false; touchX = -1; sway = 0; newWave(); }
+  uint16_t period() const override { int p = (modeB ? 38 : 46) - wave; return p < 28 ? 28 : p; }
+  bool quietSteps() const override { return true; }
+  bool wantsTouch() const override { return true; }
+  void touch(int x, int, bool down) override { touchX = down ? x : -1; }
+  void press(uint8_t) override {}
+  void step() override {
+    sway += 0.05f;
+    const float sp = 7;
+    if (input::down(B_L1) || input::down(B_L2)) px -= sp;
+    if (input::down(B_R1) || input::down(B_R2)) px += sp;
+    if (touchX >= 0) { float d = touchX - px; if (d > sp) d = sp; if (d < -sp) d = -sp; px += d; }
+    if (px < 24) px = 24;
+    if (px > 456) px = 456;
+    if (--fireCd <= 0)
+      for (auto& b : pb) if (!b.act) { b.x = px; b.y = 272; b.act = true; fireCd = 7; snd::click(); break; }
+    for (auto& b : pb) {
+      if (!b.act) continue;
+      b.y -= 11;
+      if (b.y < 50) { b.act = false; continue; }
+      for (auto& e : en)
+        if (e.st && fabsf(b.x - e.x) < 15 && fabsf(b.y - e.y) < 12) {
+          int pts = e.st == 2 ? 2 : 1;
+          e.st = 0; b.act = false; addScore(pts);
+          break;
+        }
+    }
+    int alive = 0;
+    for (auto& e : en) {
+      if (!e.st) continue;
+      alive++;
+      if (e.st == 1) {
+        e.x = homeX(e); e.y = homeY(e);
+        if (rnd(1000) < 2 + wave) fire(e);
+      } else if (e.st == 2) {
+        float vy = 3.2f + wave * 0.3f;
+        e.y += vy > 6 ? 6 : vy;
+        e.vx += (px - e.x) * 0.004f;
+        if (e.vx > 4) e.vx = 4;
+        if (e.vx < -4) e.vx = -4;
+        e.x += e.vx;
+        if (e.y < 240 && rnd(100) < 4) fire(e);
+        if (e.y > 330) { e.y = 30; e.st = 3; }
+      } else {
+        float dx = homeX(e) - e.x, dy = homeY(e) - e.y, d = sqrtf(dx * dx + dy * dy);
+        if (d < 4) e.st = 1; else { e.x += dx / d * 4; e.y += dy / d * 4; }
+      }
+      if (e.st == 2 && fabsf(e.x - px) < 22 && fabsf(e.y - 286) < 16) { e.st = 0; hitShip = true; miss(); return; }
+    }
+    if (--diveCd <= 0) {
+      int idx[NE], n = 0;
+      for (int i = 0; i < NE; i++) if (en[i].st == 1) idx[n++] = i;
+      if (n) { En& e = en[idx[rnd(n)]]; e.st = 2; e.vx = (px - e.x) * 0.01f; }
+      int cd = 50 - wave * 4 - (modeB ? 10 : 0);
+      diveCd = cd < 12 ? 12 : cd;
+    }
+    for (auto& b : eb) {
+      if (!b.act) continue;
+      b.y += 6;
+      if (b.y > 320) { b.act = false; continue; }
+      if (fabsf(b.x - px) < 14 && fabsf(b.y - 288) < 12) { b.act = false; hitShip = true; miss(); return; }
+    }
+    if (alive == 0) { wave++; addScore(5); newWave(); }
+  }
+  void afterMiss() override {
+    hitShip = false; px = 240; clearBullets();
+    for (auto& e : en) if (e.st == 2) { e.st = 3; e.y = 30; }
+  }
+  void draw(LCD& l) override {
+    if (l.pass == P_DECOR) {
+      for (int i = 0; i < 24; i++) l.Dcirc((i * 97 + 31) % 470 + 5, 56 + (i * 53) % 250, 1 + (i % 3 == 0));
+      return;
+    }
+    if (l.pass != P_INK) return;
+    if (!hitShip) {
+      int x = (int)px;
+      l.tri(x, 268, x - 14, 300, x + 14, 300, true);
+      l.rect(x - 22, 288, 8, 14, true);
+      l.rect(x + 14, 288, 8, 14, true);
+    } else {
+      l.ring((int)px, 288, 18, 3, true);
+      l.circ((int)px, 288, 7, true);
+    }
+    for (auto& e : en) {
+      if (!e.st) continue;
+      int x = (int)e.x, y = (int)e.y;
+      if (e.r == 0) {
+        l.ell(x, y, 12, 8, true);
+        l.line(x - 6, y - 7, x - 10, y - 13, true, 1.5f);
+        l.line(x + 6, y - 7, x + 10, y - 13, true, 1.5f);
+      } else {
+        l.rrect(x - 11, y - 6, 22, 12, 4, true);
+        l.line(x - 11, y + 2, x - 15, y + 9, true, 1.5f);
+        l.line(x + 11, y + 2, x + 15, y + 9, true, 1.5f);
+      }
+    }
+    for (auto& b : pb) if (b.act) l.rect((int)b.x - 2, (int)b.y - 7, 4, 12, true);
+    for (auto& b : eb) if (b.act) l.circ((int)b.x, (int)b.y, 3, true);
+    char w[12];
+    snprintf(w, sizeof(w), "WAVE %d", wave);
+    l.itext(w, 8, 312, DT_ML, &fonts::Font2);
+  }
+};
+
+// =====================================================================
+//  BR-17  BRICK BREAKER - bounce the ball with the paddle
+// =====================================================================
+class Bricks : public Game {
+  static const int BC = 10, BRW = 5;
+  bool br[BRW][BC];
+  float bx = 240, by = 288, vx = 0, vy = 0, pxp = 240, speed = 4.2f;
+  int hold = 0, level = 1, touchX = -1, left = 0;
+  int pw() const { return modeB ? 56 : 76; }
+  static int BX(int c) { return 24 + c * 44; }
+  static int BY(int r) { return 66 + r * 20; }
+  void build() {
+    for (int r = 0; r < BRW; r++) for (int c = 0; c < BC; c++) br[r][c] = true;
+    left = BRW * BC;
+    speed = (modeB ? 5.0f : 4.2f) + (level - 1) * 0.5f;
+    if (speed > 8) speed = 8;
+  }
+  void serve() { hold = 30; bx = pxp; by = 288; vx = vy = 0; }
+  bool hitBrick() {
+    for (int r = 0; r < BRW; r++)
+      for (int c = 0; c < BC; c++)
+        if (br[r][c] && bx + 5 > BX(c) && bx - 5 < BX(c) + 40 && by + 5 > BY(r) && by - 5 < BY(r) + 14) {
+          br[r][c] = false; left--; addScore(BRW - r);
+          return true;
+        }
+    return false;
+  }
+public:
+  const char* code() const override { return "BR-17"; }
+  const char* title() const override { return "Brick Breaker"; }
+  const char* help() const override {
+    return "Bounce the ball and break all bricks!\nL1/L2 - left,  R1/R2 - right (hold).\nTouch: drag the paddle.";
+  }
+  void reset() override { level = 1; pxp = 240; touchX = -1; build(); serve(); }
+  uint16_t period() const override { return 28; }
+  bool quietSteps() const override { return true; }
+  bool wantsTouch() const override { return true; }
+  void touch(int x, int, bool down) override { touchX = down ? x : -1; }
+  void press(uint8_t) override {}
+  void step() override {
+    const float sp = 9;
+    if (input::down(B_L1) || input::down(B_L2)) pxp -= sp;
+    if (input::down(B_R1) || input::down(B_R2)) pxp += sp;
+    if (touchX >= 0) { float d = touchX - pxp; if (d > 14) d = 14; if (d < -14) d = -14; pxp += d; }
+    float half = pw() / 2.0f;
+    if (pxp < half + 4) pxp = half + 4;
+    if (pxp > 476 - half) pxp = 476 - half;
+    if (hold > 0) {
+      bx = pxp; by = 288;
+      if (--hold == 0) {
+        float a = (rnd(60) - 30) * PI_F / 180;
+        vx = speed * sinf(a); vy = -speed * cosf(a);
+      }
+      return;
+    }
+    bx += vx;
+    if (bx < 9) { bx = 9; vx = -vx; snd::click(); }
+    if (bx > 471) { bx = 471; vx = -vx; snd::click(); }
+    if (hitBrick()) vx = -vx;
+    by += vy;
+    if (by < 56) { by = 56; vy = -vy; snd::click(); }
+    if (hitBrick()) vy = -vy;
+    if (vy > 0 && by + 5 >= 296 && by + 5 <= 308 && fabsf(bx - pxp) <= half + 5) {
+      float off = (bx - pxp) / half;
+      if (off > 1) off = 1;
+      if (off < -1) off = -1;
+      if (fabsf(off) < 0.2f) off = (off < 0 || (off == 0 && vx < 0)) ? -0.2f : 0.2f;   // never bounce straight up
+      vx = speed * 0.85f * off;
+      float v2 = speed * speed - vx * vx;
+      vy = -sqrtf(v2 < 1 ? 1 : v2);
+      by = 290;
+      snd::click();
+    }
+    if (by > 324) { miss(); return; }
+    if (left == 0) { level++; addScore(10); build(); serve(); }
+  }
+  void afterMiss() override { serve(); }
+  void draw(LCD& l) override {
+    l.Drect(0, 50, 480, 3); l.Drect(0, 50, 4, 270); l.Drect(476, 50, 4, 270);
+    for (int r = 0; r < BRW; r++)
+      for (int c = 0; c < BC; c++) l.rect(BX(c), BY(r), 40, 14, br[r][c]);
+    if (l.pass != P_INK) return;
+    l.rrect((int)(pxp - pw() / 2.0f), 296, pw(), 9, 4, true);
+    l.circ((int)bx, (int)by, 5, true);
+    char t[12];
+    snprintf(t, sizeof(t), "LEVEL %d", level);
+    l.itext(t, 8, 312, DT_ML, &fonts::Font2);
+  }
+};
+
+// =====================================================================
 //  GAME LIST (menu order)
 // =====================================================================
 static Chef gFP24;
@@ -1055,6 +1281,8 @@ static Tennis gSP30;
 static Runner gYM105;
 static Fish gTF104;
 static Turtle gTL28;
+static Galaxy gGX16;
+static Bricks gBR17;
 
 Game* const GAMES[NUM_GAMES] = {&gFP24, &gEG26, &gFR27, &gID29, &gMH06, &gMB108, &gML102, &gMC25,
-                                &gOC22, &gPR21, &gPG23, &gSP30, &gYM105, &gTF104, &gTL28};
+                                &gOC22, &gPR21, &gPG23, &gSP30, &gYM105, &gTF104, &gTL28, &gGX16, &gBR17};

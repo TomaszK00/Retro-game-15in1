@@ -14,6 +14,9 @@ public:
   virtual void press(uint8_t b) = 0;      // B_L1, B_L2, B_R1, B_R2
   virtual void draw(LCD& l) = 0;
   virtual void afterMiss() {}
+  virtual bool wantsTouch() const { return false; }   // game reads the touch panel while playing
+  virtual void touch(int x, int y, bool down) {}      // finger position (down=false: released)
+  virtual bool quietSteps() const { return false; }   // fast games: no tick sound on every step
   virtual uint16_t period() const {
     int p = (modeB ? baseB : baseA) - (int)score * speedK / 2;
     return p < minP ? minP : p;
@@ -37,5 +40,5 @@ public:
   int baseA = 650, baseB = 450, minP = 180, speedK = 3;
 };
 
-#define NUM_GAMES 15
+#define NUM_GAMES 17
 extern Game* const GAMES[NUM_GAMES];

@@ -1,6 +1,7 @@
 # RETRO LCD 15in1 — handheld LCD game console (ESP32‑S3 + 3.5" ILI9488)
 
-Firmware for a pocket console with 15 games in the style of classic 1980s LCD handhelds.
+Firmware for a pocket console with 15 games in the style of classic 1980s LCD handhelds,
+plus 2 bonus arcade games (a space shooter and a brick breaker).
 Every game has **GAME A** (easier) and **GAME B** (faster/harder), high scores are saved to flash,
 and the classic rules apply: **3 misses = game over**, misses are cleared at **200 and 500 points**.
 
@@ -24,6 +25,8 @@ The mechanics are inspired by the originals, while all graphics and names are or
 | YM-105 | Jumper | any side button = jump |
 | TF-104 | Fish – bucket and tank | L ← / R → |
 | TL-28 | Turtle Bridge | L ← / R → |
+| GX-16 | Galaxy Raid – space shooter, auto‑fire (bonus) | hold L / R, or drag the ship with a finger |
+| BR-17 | Brick Breaker – paddle and ball (bonus) | hold L / R, or drag the paddle with a finger |
 
 ## Parts list
 
@@ -59,7 +62,15 @@ The mechanics are inspired by the originals, while all graphics and names are or
 | **R1 / R2** (right top/bottom) | up / down | see the game table |
 
 Power on: hold ON/OFF for about 0.5 s. The console goes to sleep automatically after 5 minutes idle in the menu/pause.
-Touch works in the menus too (tap a game, tap it again, or tap GAME A/B).
+### Touch screen
+
+- **Game list:** tap a game to open it, drag the list up/down to scroll.
+- **Game screen / settings:** tap GAME A or GAME B to start, tap **<** in the top bar to go back.
+- **While playing:** tap the top bar (score area) to pause; in Galaxy Raid and Brick Breaker drag your finger to move.
+- **Pause / game over:** tap the on‑screen **OK** or **MENU** buttons.
+- If touches land in the wrong place: MENU → Touch calibration.
+
+The display only redraws the parts of the screen that changed, so the fast games run smoothly over SPI.
 
 ## Wiring
 

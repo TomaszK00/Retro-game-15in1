@@ -13,11 +13,13 @@ static Preferences prefs;
 
 enum State { ST_MENU, ST_MODE, ST_PLAY, ST_PAUSE, ST_OVER, ST_SETTINGS };
 static State st = ST_MENU;
-static int sel = 0, scrollTop = 0, setSel = 0;
+static int sel = 0, scrollPx = 0, setSel = 0;
 static bool selB = false, newRecord = false, blink = false, pwrArmed = false, confirmClear = false;
 static Game* g = nullptr;
 static uint32_t nextStep = 0, lastBlink = 0, lastDraw = 0, lastTouch = 0;
 static bool dirty = true;
+static uint16_t* prevBuf = nullptr;   // last frame sent to the display (for partial updates)
+static bool forceFull = true;
 static uint16_t hs[NUM_GAMES][2];
 static uint8_t brightness = 4;
 
@@ -69,14 +71,30 @@ static void drawBattery(int x, int y) {
   canvas.fillRect(x + 2, y + 2, 26 * p / 100, 10, c);
 }
 
-static void header(const char* t) {
+static const int BACK_W = 56;   // touch area of the "<" back button in the header
+
+static void header(const char* t, bool back = false) {
   canvas.fillScreen(C_BG);
   canvas.fillRect(0, 0, 480, 38, C_HEAD);
+  int tx = 12;
+  if (back) {
+    canvas.fillTriangle(16, 19, 30, 9, 30, 29, C_ACC);
+    canvas.fillRect(30, 16, 12, 6, C_ACC);
+    tx = BACK_W;
+  }
   canvas.setFont(&fonts::FreeSansBold12pt7b);
   canvas.setTextDatum(DT_ML);
   canvas.setTextColor(C_TXT);
-  canvas.drawString(t, 12, 19);
+  canvas.drawString(t, tx, 19);
   drawBattery(438, 12);
+}
+
+static int maxScroll() { return NUM_GAMES * ROW_H - ROWS * ROW_H; }
+static void clampScroll() { if (scrollPx < 0) scrollPx = 0; if (scrollPx > maxScroll()) scrollPx = maxScroll(); }
+static void scrollToSel() {   // keep the selected row visible when using buttons
+  if (sel * ROW_H < scrollPx) scrollPx = sel * ROW_H;
+  if ((sel + 1) * ROW_H > scrollPx + ROWS * ROW_H) scrollPx = (sel + 1) * ROW_H - ROWS * ROW_H;
+  clampScroll();
 }
 
 static void footer(const char* t) {
@@ -88,13 +106,11 @@ static void footer(const char* t) {
 
 static void drawMenu() {
   header("RETRO LCD  15in1");
-  if (sel < scrollTop) scrollTop = sel;
-  if (sel >= scrollTop + ROWS) scrollTop = sel - ROWS + 1;
-  for (int r = 0; r < ROWS; r++) {
-    int i = scrollTop + r;
-    if (i >= NUM_GAMES) break;
-    int y = LIST_Y + r * ROW_H;
-    if (i == sel) canvas.fillRoundRect(6, y, 468, ROW_H - 3, 6, C_SEL);
+  canvas.setClipRect(0, LIST_Y, 480, ROWS * ROW_H);
+  for (int i = 0; i < NUM_GAMES; i++) {
+    int y = LIST_Y + i * ROW_H - scrollPx;
+    if (y + ROW_H <= LIST_Y || y >= LIST_Y + ROWS * ROW_H) continue;
+    if (i == sel) canvas.fillRoundRect(6, y, 466, ROW_H - 3, 6, C_SEL);
     canvas.setTextDatum(DT_ML);
     canvas.setFont(&fonts::FreeSansBold9pt7b);
     canvas.setTextColor(C_CODE);
@@ -108,18 +124,19 @@ static void drawMenu() {
     snprintf(buf, sizeof(buf), "A:%3u  B:%3u", hs[i][0], hs[i][1]);
     canvas.drawString(buf, 462, y + 14);
   }
+  canvas.clearClipRect();
   // scroll bar
-  int h = 248 * ROWS / NUM_GAMES;
-  int y0 = LIST_Y + (248 - h) * scrollTop / (NUM_GAMES - ROWS);
-  canvas.fillRoundRect(476, y0, 3, h, 1, C_DIM);
-  footer("L1/R1 up  L2/R2 down  OK select  MENU settings");
+  int h = ROWS * ROW_H * ROWS / NUM_GAMES;
+  int y0 = LIST_Y + (ROWS * ROW_H - h) * scrollPx / maxScroll();
+  canvas.fillRoundRect(475, y0, 4, h, 2, C_DIM);
+  footer("Tap a game or drag the list  |  L/R + OK  |  MENU settings");
 }
 
 static void drawMode() {
   Game* gm = GAMES[sel];
   char t[40];
   snprintf(t, sizeof(t), "%s  %s", gm->code(), gm->title());
-  header(t);
+  header(t, true);
   // controls description
   canvas.setFont(&fonts::FreeSans9pt7b);
   canvas.setTextDatum(DT_TL);
@@ -152,7 +169,7 @@ static void drawMode() {
 }
 
 static void drawSettings() {
-  header("SETTINGS");
+  header("SETTINGS", true);
   static const char* VOLN[4] = {"off", "quiet", "medium", "loud"};
   char items[5][40];
   snprintf(items[0], 40, "Sound: %s", VOLN[snd::volume()]);
@@ -198,18 +215,24 @@ static void drawHud() {
   lcd.number(392, 5, g->score, 3, 22, 34, 5);
 }
 
-static void overlay(const char* t1, const char* t2, const char* t3) {
-  canvas.fillRoundRect(90, 100, 300, 124, 12, C_PANEL);
-  canvas.drawRoundRect(90, 100, 300, 124, 12, C_ACC);
+// overlay with two buttons (also touch targets): left = OK action, right = MENU
+static const int OV_Y = 180, OV_H = 34, OV_L = 110, OV_R = 250, OV_W = 120;
+static void overlay(const char* t1, const char* t2, const char* okLabel) {
+  canvas.fillRoundRect(90, 96, 300, 134, 12, C_PANEL);
+  canvas.drawRoundRect(90, 96, 300, 134, 12, C_ACC);
   canvas.setTextDatum(DT_MC);
   canvas.setFont(&fonts::FreeSansBold12pt7b);
   canvas.setTextColor(C_TXT);
-  canvas.drawString(t1, 240, 128);
+  canvas.drawString(t1, 240, 122);
   canvas.setFont(&fonts::FreeSans9pt7b);
-  if (t2) { canvas.setTextColor(C_CODE); canvas.drawString(t2, 240, 164); }
-  canvas.setFont(&fonts::Font2);
-  canvas.setTextColor(C_DIM);
-  canvas.drawString(t3, 240, 200);
+  if (t2) { canvas.setTextColor(C_CODE); canvas.drawString(t2, 240, 154); }
+  canvas.setFont(&fonts::FreeSansBold9pt7b);
+  canvas.fillRoundRect(OV_L, OV_Y, OV_W, OV_H, 8, C_ACC);
+  canvas.setTextColor(C_BG);
+  canvas.drawString(okLabel, OV_L + OV_W / 2, OV_Y + OV_H / 2);
+  canvas.fillRoundRect(OV_R, OV_Y, OV_W, OV_H, 8, C_SEL);
+  canvas.setTextColor(C_TXT);
+  canvas.drawString("MENU", OV_R + OV_W / 2, OV_Y + OV_H / 2);
 }
 
 static void drawGame() {
@@ -219,12 +242,46 @@ static void drawGame() {
     g->draw(lcd);
     drawHud();
   }
-  if (st == ST_PAUSE) overlay("PAUSED", nullptr, "OK - resume    MENU - quit");
+  if (st == ST_PAUSE) overlay("PAUSED", nullptr, "OK: resume");
   if (st == ST_OVER) {
     char t[40];
     snprintf(t, sizeof(t), newRecord ? "Score: %u  NEW RECORD!" : "Score: %u", g->score);
-    overlay("GAME OVER", t, "OK - play again    MENU - quit");
+    overlay("GAME OVER", t, "OK: again");
   }
+}
+
+// Sends only the parts of the frame that changed since the last one.
+// A full 480x320 frame takes ~90 ms over SPI; a moving ball needs ~1 ms.
+static void pushFrame() {
+  uint16_t* cur = (uint16_t*)canvas.getBuffer();
+  if (!prevBuf || forceFull) {
+    canvas.pushSprite(0, 0);
+    tft.waitDMA();
+    if (prevBuf) memcpy(prevBuf, cur, 480 * 320 * 2);
+    forceFull = false;
+    return;
+  }
+  const int BAND = 16;
+  for (int b = 0; b < 320; b += BAND) {
+    int x0 = 480, x1 = -1;
+    for (int y = b; y < b + BAND; y++) {
+      const uint32_t* c = (const uint32_t*)(cur + y * 480);
+      const uint32_t* p = (const uint32_t*)(prevBuf + y * 480);
+      int i = 0;
+      while (i < 240 && c[i] == p[i]) i++;
+      if (i == 240) continue;
+      int j = 239;
+      while (c[j] == p[j]) j--;
+      if (i * 2 < x0) x0 = i * 2;
+      if (j * 2 + 1 > x1) x1 = j * 2 + 1;
+    }
+    if (x1 < 0) continue;
+    tft.setClipRect(x0, b, x1 - x0 + 1, BAND);
+    canvas.pushSprite(0, 0);
+    tft.waitDMA();
+    for (int y = b; y < b + BAND; y++) memcpy(prevBuf + y * 480 + x0, cur + y * 480 + x0, (x1 - x0 + 1) * 2);
+  }
+  tft.clearClipRect();
 }
 
 static void render() {
@@ -234,7 +291,7 @@ static void render() {
     case ST_SETTINGS: drawSettings(); break;
     default: drawGame(); break;
   }
-  canvas.pushSprite(0, 0);
+  pushFrame();
 }
 
 // ---------------------------------------------------------------------
@@ -271,6 +328,7 @@ static void calibrateTouch() {
   tft.calibrateTouch(cal, TFT_WHITE, TFT_BLACK, 24);
   tft.setTouchCalibrate(cal);
   prefs.putBytes("tcal", cal, sizeof(cal));
+  forceFull = true;   // the screen was drawn outside the frame buffer
 #endif
 }
 
@@ -293,29 +351,59 @@ static bool anyUp() { bool a = input::pressed(B_L1), b = input::pressed(B_R1); r
 static bool anyDown() { bool a = input::pressed(B_L2), b = input::pressed(B_R2); return a || b; }
 
 #if USE_TOUCH
-static void handleTap(int x, int y) {
-  input::touchActivity();
+// ---------------------------------------------------------------------
+//  TOUCH: tap, drag to scroll the game list, finger control in games
+// ---------------------------------------------------------------------
+static bool tDown = false, tMoved = false;
+static int32_t tx0 = 0, ty0 = 0, tLastX = 0, tLastY = 0;
+static int scroll0 = 0;
+
+static bool inRect(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
+
+static void touchTap(int x, int y) {
+  bool back = (st == ST_MODE || st == ST_SETTINGS) && inRect(x, y, 0, 0, BACK_W, 40);
   if (st == ST_MENU) {
     if (y < LIST_Y || y >= LIST_Y + ROWS * ROW_H) return;
-    int i = scrollTop + (y - LIST_Y) / ROW_H;
-    if (i >= NUM_GAMES) return;
-    if (i == sel) { st = ST_MODE; } else sel = i;
-    snd::click(); dirty = true;
+    int i = (y - LIST_Y + scrollPx) / ROW_H;
+    if (i < 0 || i >= NUM_GAMES) return;
+    sel = i; st = ST_MODE; snd::click();
   } else if (st == ST_MODE) {
-    if (y >= 170 && y <= 250) {
-      if (x >= 50 && x <= 220) { selB = false; startGame(); }
-      else if (x >= 260 && x <= 430) { selB = true; startGame(); }
-    }
+    if (back) { st = ST_MENU; snd::click(); }
+    else if (inRect(x, y, 50, 170, 170, 80)) { selB = false; startGame(); }
+    else if (inRect(x, y, 260, 170, 170, 80)) { selB = true; startGame(); }
   } else if (st == ST_SETTINGS) {
+    if (back) { st = ST_MENU; confirmClear = false; snd::click(); return; }
     int i = (y - 56) / 44;
-    if (y >= 56 && i >= 0 && i < 5) {
-      if (i != 3) confirmClear = false;
-      setSel = i; settingsAction(); dirty = true;
-    }
+    if (y >= 56 && i >= 0 && i < 5) { if (i != 3) confirmClear = false; setSel = i; settingsAction(); }
+  } else if (st == ST_PLAY) {
+    if (y < 44) { st = ST_PAUSE; snd::stop(); }   // tap the top bar = pause
   } else if (st == ST_PAUSE || st == ST_OVER) {
-    if (st == ST_PAUSE) { st = ST_PLAY; nextStep = millis() + g->period(); }
-    else startGame();
-    dirty = true;
+    if (inRect(x, y, OV_L, OV_Y, OV_W, OV_H)) {
+      if (st == ST_PAUSE) { st = ST_PLAY; nextStep = millis() + g->period(); } else startGame();
+    } else if (inRect(x, y, OV_R, OV_Y, OV_W, OV_H)) {
+      endGame(); st = ST_MENU; snd::click();
+    }
+  }
+  dirty = true;
+}
+
+static void pollTouch(uint32_t now) {
+  if (now - lastTouch < 20) return;
+  lastTouch = now;
+  int32_t x, y;
+  bool d = tft.getTouch(&x, &y) > 0;
+  bool gameTouch = st == ST_PLAY && g->wantsTouch() && !g->freeze;
+  if (d) {
+    input::touchActivity();
+    if (!tDown) { tDown = true; tMoved = false; tx0 = x; ty0 = y; scroll0 = scrollPx; }
+    else if (abs(x - tx0) > 10 || abs(y - ty0) > 10) tMoved = true;
+    tLastX = x; tLastY = y;
+    if (st == ST_MENU && tMoved) { scrollPx = scroll0 - (y - ty0); clampScroll(); dirty = true; }
+    if (gameTouch && ty0 >= 44) g->touch(x, y, true);
+  } else if (tDown) {
+    tDown = false;
+    if (gameTouch) g->touch(tLastX, tLastY, false);
+    if (!tMoved) touchTap(tLastX, tLastY);
   }
 }
 #endif
@@ -335,7 +423,7 @@ void setup() {
 
   canvas.setPsram(true);
   canvas.setColorDepth(16);
-  if (!canvas.createSprite(480, 320)) {
+  if (!canvas.createSprite(480, 320) || !(prevBuf = (uint16_t*)ps_malloc(480 * 320 * 2))) {
     tft.setBrightness(200);
     tft.setTextColor(TFT_RED);
     tft.drawString("No PSRAM! Check the OPI settings.", 10, 10);
@@ -388,8 +476,8 @@ void loop() {
 
   switch (st) {
     case ST_MENU:
-      if (anyUp()) { sel = (sel + NUM_GAMES - 1) % NUM_GAMES; snd::click(); dirty = true; }
-      if (anyDown()) { sel = (sel + 1) % NUM_GAMES; snd::click(); dirty = true; }
+      if (anyUp()) { sel = (sel + NUM_GAMES - 1) % NUM_GAMES; scrollToSel(); snd::click(); dirty = true; }
+      if (anyDown()) { sel = (sel + 1) % NUM_GAMES; scrollToSel(); snd::click(); dirty = true; }
       if (input::pressed(B_OK)) { st = ST_MODE; snd::click(); dirty = true; }
       if (input::pressed(B_MENU)) { st = ST_SETTINGS; setSel = 0; confirmClear = false; dirty = true; }
       break;
@@ -430,12 +518,14 @@ void loop() {
           dirty = true;
           if (g->freeze) break;
         }
-      if (!g->freeze && (int32_t)(now - nextStep) >= 0) {
+      // fixed-rate steps; catch up (max 3) if drawing took longer than one step
+      for (int n = 0; n < 3 && !g->freeze && (int32_t)(now - nextStep) >= 0; n++) {
         g->step();
-        nextStep = now + g->period();
-        snd::tick();
+        nextStep += g->period();
+        if (!g->quietSteps()) snd::tick();
         dirty = true;
       }
+      if ((int32_t)(now - nextStep) >= 0) nextStep = now + g->period();
       break;
 
     case ST_PAUSE:
@@ -450,14 +540,7 @@ void loop() {
   }
 
 #if USE_TOUCH
-  if (st != ST_PLAY && now - lastTouch >= 40) {
-    lastTouch = now;
-    static bool wasT = false;
-    int32_t tx, ty;
-    bool t = tft.getTouch(&tx, &ty) > 0;
-    if (t && !wasT) handleTap(tx, ty);
-    wasT = t;
-  }
+  pollTouch(now);
 #endif
 
   if (dirty && now - lastDraw >= 25) {
